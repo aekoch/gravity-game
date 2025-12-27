@@ -27,8 +27,9 @@ function updateButtons() {
 
   buttons = [
     createButton('start', cx - 100, cy - 20, 200, 60, 'START', '#00b894'),
-    createButton('v001', cx - 110, cy + 80, 100, 40, 'v0.0.1', '#636e72'),
-    createButton('v002', cx + 10, cy + 80, 100, 40, 'v0.0.2', '#636e72')
+    createButton('v001', cx - 160, cy + 80, 100, 40, 'v0.0.1', '#636e72'),
+    createButton('v002', cx - 50, cy + 80, 100, 40, 'v0.0.2', '#636e72'),
+    createButton('v003', cx + 60, cy + 80, 100, 40, 'v0.0.3', '#636e72')
   ];
 }
 
@@ -146,6 +147,9 @@ canvas.addEventListener('click', (e) => {
 function handleButtonClick(id) {
   switch (id) {
     case 'start':
+    case 'v003':
+      loadVersion('v003');
+      break;
     case 'v002':
       loadVersion('v002');
       break;

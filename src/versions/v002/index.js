@@ -158,7 +158,7 @@ function nextLevel() {
 // ============= LEVEL SYSTEM =============
 function getLevelConfig(level) {
   return {
-    showRain: level >= 2,
+    showRain: level >= 1,
     allowBigSwaps: level >= 3,
     timerDuration: Math.max(1.5, BASE_TIMER_DURATION - (level - 3) * 0.5)
   };
@@ -223,21 +223,53 @@ function updateRain(deltaTime) {
   }
 }
 
+function drawRaindrop(x, y, dir) {
+  const size = 6;
+  const eyeSize = 1.2;
+  const eyeOffset = 1.5;
+
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Rotate based on direction (eyes face forward)
+  const rotations = { 0: 0, 1: Math.PI / 2, 2: Math.PI, 3: -Math.PI / 2 };
+  ctx.rotate(rotations[dir]);
+
+  // Body (teardrop shape - circle + triangle bottom)
+  ctx.fillStyle = '#6ec6ff';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, size * 0.4, size * 0.6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Cute face - eyes
+  ctx.fillStyle = '#1a1a2e';
+  // Left eye
+  ctx.beginPath();
+  ctx.arc(-eyeOffset, -1, eyeSize, 0, Math.PI * 2);
+  ctx.fill();
+  // Right eye
+  ctx.beginPath();
+  ctx.arc(eyeOffset, -1, eyeSize, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Smile
+  ctx.strokeStyle = '#1a1a2e';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.arc(0, 0.5, 1.5, 0.2, Math.PI - 0.2);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
 function drawRain() {
   const config = getLevelConfig(gameState.level);
   if (!config.showRain) return;
 
-  ctx.fillStyle = '#6ec6ff';
   const dir = gameState.rainDirection;
 
   for (let drop of gameState.rainDrops) {
-    ctx.beginPath();
-    if (dir === 0 || dir === 2) {
-      ctx.ellipse(drop.x, drop.y, 2, 6, 0, 0, Math.PI * 2);
-    } else {
-      ctx.ellipse(drop.x, drop.y, 6, 2, 0, 0, Math.PI * 2);
-    }
-    ctx.fill();
+    drawRaindrop(drop.x, drop.y, dir);
   }
 }
 
