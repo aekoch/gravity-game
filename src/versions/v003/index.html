@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Gravity Game v0.0.3</title>
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+        background: #1a1a2e;
+      }
+      canvas {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <script type="module">
+      import { init } from './index.js';
+
+      // Start the game directly (no menu)
+      init(() => {
+        // On exit, just restart
+        window.location.reload();
+      });
+    </script>
+  </body>
+</html>
