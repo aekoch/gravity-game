@@ -19,6 +19,10 @@ let lastTime = 0;
 let isPaused = false;
 
 let gameState = null;
+let playerExpression = 'normal'; // 'normal', 'annoyed', 'panic'
+let annoyedTimer = 0;
+let sweatLevel = 0; // 0-3 sweat drops
+let sweatDecayTimer = 0;
 
 // ============= INIT / CLEANUP =============
 export function init(onExit) {
@@ -141,6 +145,10 @@ function resetGame() {
     playerMoving: 0,
     rainDrops: []
   };
+  playerExpression = 'normal';
+  annoyedTimer = 0;
+  sweatLevel = 0;
+  sweatDecayTimer = 0;
   initRain();
 }
 
@@ -351,6 +359,7 @@ function drawPlayer() {
   const pos = getPlayerScreenPosition();
   const radius = Math.min(canvas.width, canvas.height) * 0.03;
 
+  // Body
   ctx.beginPath();
   ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
   ctx.fillStyle = '#ffffff';
@@ -358,6 +367,97 @@ function drawPlayer() {
   ctx.strokeStyle = '#636e72';
   ctx.lineWidth = 2;
   ctx.stroke();
+
+  // Face based on expression
+  const eyeSize = radius * 0.15;
+  const eyeOffset = radius * 0.3;
+  const eyeY = pos.y - radius * 0.1;
+
+  ctx.fillStyle = '#333333';
+  ctx.strokeStyle = '#333333';
+  ctx.lineWidth = radius * 0.08;
+
+  if (playerExpression === 'normal') {
+    // ^_^ happy - closed happy eyes
+    // Left eye (curved line)
+    ctx.beginPath();
+    ctx.arc(pos.x - eyeOffset, eyeY, eyeSize * 1.2, Math.PI * 0.2, Math.PI * 0.8);
+    ctx.stroke();
+    // Right eye
+    ctx.beginPath();
+    ctx.arc(pos.x + eyeOffset, eyeY, eyeSize * 1.2, Math.PI * 0.2, Math.PI * 0.8);
+    ctx.stroke();
+    // Smile
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y + radius * 0.15, radius * 0.25, 0.3, Math.PI - 0.3);
+    ctx.stroke();
+  } else if (playerExpression === 'annoyed') {
+    // >_< squinty annoyed
+    // Left eye (X shape)
+    ctx.beginPath();
+    ctx.moveTo(pos.x - eyeOffset - eyeSize, eyeY - eyeSize);
+    ctx.lineTo(pos.x - eyeOffset + eyeSize, eyeY + eyeSize);
+    ctx.moveTo(pos.x - eyeOffset + eyeSize, eyeY - eyeSize);
+    ctx.lineTo(pos.x - eyeOffset - eyeSize, eyeY + eyeSize);
+    ctx.stroke();
+    // Right eye (X shape)
+    ctx.beginPath();
+    ctx.moveTo(pos.x + eyeOffset - eyeSize, eyeY - eyeSize);
+    ctx.lineTo(pos.x + eyeOffset + eyeSize, eyeY + eyeSize);
+    ctx.moveTo(pos.x + eyeOffset + eyeSize, eyeY - eyeSize);
+    ctx.lineTo(pos.x + eyeOffset - eyeSize, eyeY + eyeSize);
+    ctx.stroke();
+    // Wavy mouth
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y + radius * 0.2, radius * 0.15, 0, Math.PI);
+    ctx.stroke();
+  } else if (playerExpression === 'panic') {
+    // O_O wide-eyed panic
+    // Left eye (big circle)
+    ctx.beginPath();
+    ctx.arc(pos.x - eyeOffset, eyeY, eyeSize * 1.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(pos.x - eyeOffset, eyeY, eyeSize * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+    // Right eye
+    ctx.beginPath();
+    ctx.arc(pos.x + eyeOffset, eyeY, eyeSize * 1.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(pos.x + eyeOffset, eyeY, eyeSize * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+    // Small open mouth
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y + radius * 0.25, radius * 0.12, 0, Math.PI * 2);
+    ctx.stroke();
+
+  }
+
+  // Draw sweat drops based on sweatLevel (separate from expression)
+  if (sweatLevel > 0) {
+    const dropBaseSize = radius * 0.35 * (0.6 + (sweatLevel / 3) * 0.4);
+
+    ctx.fillStyle = '#74b9ff'; // Light blue sweat
+
+    for (let i = 0; i < sweatLevel; i++) {
+      const dropX = pos.x + radius * (0.7 + i * 0.15);
+      const dropY = pos.y - radius * (0.4 - i * 0.25);
+      const dropSize = dropBaseSize * (1 - i * 0.2);
+
+      // Teardrop shape
+      ctx.beginPath();
+      ctx.ellipse(dropX, dropY, dropSize * 0.6, dropSize, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Highlight
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(dropX - dropSize * 0.2, dropY - dropSize * 0.3, dropSize * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#74b9ff';
+    }
+  }
 }
 
 // ============= GAME LOGIC =============
@@ -391,7 +491,8 @@ function rotateRain() {
     gameState.rainDirection = (gameState.rainDirection + 1) % 4;
   }
 
-  initRain();
+  // Don't reinitialize - let existing drops continue from current positions
+  // They'll fall off screen and respawn from new direction naturally
 }
 
 function updatePlayer(deltaTime) {
@@ -399,6 +500,62 @@ function updatePlayer(deltaTime) {
     gameState.playerPosition += gameState.playerMoving * PLAYER_SPEED * deltaTime;
     if (gameState.playerPosition < 0) gameState.playerPosition += 4;
     if (gameState.playerPosition >= 4) gameState.playerPosition -= 4;
+  }
+}
+
+function checkRainCollision() {
+  const playerPos = getPlayerScreenPosition();
+  const playerRadius = Math.min(canvas.width, canvas.height) * 0.03;
+
+  for (let drop of gameState.rainDrops) {
+    const dx = drop.x - playerPos.x;
+    const dy = drop.y - playerPos.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+
+    if (dist < playerRadius * 1.2) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function updatePlayerExpression(deltaTime) {
+  // Decrease annoyed timer
+  if (annoyedTimer > 0) {
+    annoyedTimer -= deltaTime;
+  }
+
+  // Check for panic condition: timer < 1.0s AND on wrong side
+  const playerSide = getPlayerSide();
+  const safeSide = SAFE_SIDES[gameState.rainDirection];
+  const isOnWrongSide = playerSide !== safeSide;
+
+  if (gameState.timer < 1.0 && isOnWrongSide) {
+    playerExpression = 'panic';
+    // Set sweat level based on panic intensity
+    const panicIntensity = Math.max(0, 1 - (gameState.timer / 1.0));
+    sweatLevel = Math.ceil(panicIntensity * 3);
+    sweatDecayTimer = 0; // Reset decay timer while panicking
+  } else if (annoyedTimer > 0) {
+    playerExpression = 'annoyed';
+  } else {
+    playerExpression = 'normal';
+  }
+
+  // Decay sweat when not panicking
+  if (playerExpression !== 'panic' && sweatLevel > 0) {
+    sweatDecayTimer += deltaTime;
+    if (sweatDecayTimer >= 0.25) {
+      sweatLevel--;
+      sweatDecayTimer = 0;
+    }
+  }
+
+  // Check rain collision
+  const config = getLevelConfig(gameState.level);
+  if (config.showRain && checkRainCollision()) {
+    playerExpression = 'annoyed';
+    annoyedTimer = 0.3; // Stay annoyed for 0.3 seconds
   }
 }
 
@@ -419,6 +576,7 @@ function updateGame(deltaTime) {
   }
 
   updatePlayer(deltaTime);
+  updatePlayerExpression(deltaTime);
 
   const config = getLevelConfig(gameState.level);
   if (config.showRain) {
