@@ -1,4 +1,4 @@
-// Gravity Game 2D - Complete Implementation
+// Gravity Game 2D - Complete Implementation with Menu & Pause
 
 // ============= CONSTANTS =============
 const BASE_TIMER_DURATION = 4; // seconds between rain direction changes
@@ -24,6 +24,74 @@ function resizeCanvas() {
 }
 resizeCanvas();
 window.addEventListener('resize', resizeCanvas);
+
+// ============= SCREEN STATE =============
+let currentScreen = 'menu'; // 'menu', 'v001', 'playing', 'paused'
+
+// ============= BUTTON SYSTEM =============
+let buttons = [];
+
+function createButton(id, x, y, width, height, label, color = '#00b894') {
+  return { id, x, y, width, height, label, color, hovered: false };
+}
+
+function updateButtons() {
+  const cx = canvas.width / 2;
+  const cy = canvas.height / 2;
+
+  if (currentScreen === 'menu') {
+    buttons = [
+      createButton('start', cx - 100, cy - 20, 200, 60, 'START', '#00b894'),
+      createButton('v001', cx - 110, cy + 80, 100, 40, 'v0.0.1', '#636e72'),
+      createButton('v002', cx + 10, cy + 80, 100, 40, 'v0.0.2', '#636e72')
+    ];
+  } else if (currentScreen === 'v001') {
+    buttons = [
+      createButton('back', cx - 100, cy + 60, 200, 50, 'Back to Menu', '#636e72')
+    ];
+  } else if (currentScreen === 'paused') {
+    buttons = [
+      createButton('resume', cx - 100, cy - 10, 200, 50, 'Resume', '#00b894'),
+      createButton('menu', cx - 100, cy + 60, 200, 50, 'Main Menu', '#636e72')
+    ];
+  } else {
+    buttons = [];
+  }
+}
+
+function drawButton(btn) {
+  // Background
+  ctx.fillStyle = btn.hovered ? lightenColor(btn.color) : btn.color;
+  ctx.beginPath();
+  ctx.roundRect(btn.x, btn.y, btn.width, btn.height, 8);
+  ctx.fill();
+
+  // Border
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Label
+  ctx.fillStyle = '#ffffff';
+  ctx.font = btn.height > 50 ? '24px monospace' : '18px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(btn.label, btn.x + btn.width / 2, btn.y + btn.height / 2);
+}
+
+function lightenColor(hex) {
+  // Simple lighten for hover effect
+  const colors = {
+    '#00b894': '#00d9a7',
+    '#636e72': '#7f8c8d',
+    '#e74c3c': '#ff6b5b'
+  };
+  return colors[hex] || hex;
+}
+
+function pointInButton(x, y, btn) {
+  return x >= btn.x && x <= btn.x + btn.width && y >= btn.y && y <= btn.y + btn.height;
+}
 
 // ============= LEVEL SYSTEM =============
 function getLevelConfig(level) {
@@ -236,8 +304,88 @@ function drawPlayer() {
   ctx.stroke();
 }
 
-// ============= UI =============
-function drawUI() {
+// ============= MENU SCREENS =============
+function drawMenu() {
+  const cx = canvas.width / 2;
+  const cy = canvas.height / 2;
+
+  // Title
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '56px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('GRAVITY GAME', cx, cy - 140);
+
+  // Subtitle
+  ctx.fillStyle = '#b2bec3';
+  ctx.font = '20px monospace';
+  ctx.fillText('Stay on the safe side!', cx, cy - 90);
+
+  // Draw buttons
+  for (const btn of buttons) {
+    drawButton(btn);
+  }
+
+  // Version label
+  ctx.fillStyle = '#636e72';
+  ctx.font = '14px monospace';
+  ctx.fillText('Choose a version to play:', cx, cy + 60);
+}
+
+function drawV001Screen() {
+  const cx = canvas.width / 2;
+  const cy = canvas.height / 2;
+
+  // Title
+  ctx.fillStyle = '#636e72';
+  ctx.font = '48px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('v0.0.1', cx, cy - 80);
+
+  // Coming soon
+  ctx.fillStyle = '#b2bec3';
+  ctx.font = '24px monospace';
+  ctx.fillText('Coming Soon', cx, cy - 20);
+
+  ctx.font = '16px monospace';
+  ctx.fillText('The original 3D version will be', cx, cy + 20);
+  ctx.fillText('ported here in a future update.', cx, cy + 45);
+
+  // Draw buttons
+  for (const btn of buttons) {
+    drawButton(btn);
+  }
+}
+
+function drawPauseOverlay() {
+  // Dim background
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const cx = canvas.width / 2;
+  const cy = canvas.height / 2;
+
+  // Paused text
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '48px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('PAUSED', cx, cy - 100);
+
+  // Hint
+  ctx.fillStyle = '#b2bec3';
+  ctx.font = '16px monospace';
+  ctx.fillText('Press ESC to resume', cx, cy - 60);
+
+  // Draw buttons
+  for (const btn of buttons) {
+    drawButton(btn);
+  }
+}
+
+// ============= GAME UI =============
+function drawGameUI() {
   const config = getLevelConfig(gameState.level);
   const timerDuration = getTimerForLevel(gameState.level);
 
@@ -245,6 +393,7 @@ function drawUI() {
   ctx.fillStyle = '#ffffff';
   ctx.font = '24px monospace';
   ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
   ctx.fillText(`Level: ${gameState.level}`, 20, 40);
   ctx.fillText(`Score: ${gameState.score}/${WIN_SCORE}`, 20, 70);
 
@@ -343,6 +492,7 @@ function drawInstructions() {
 
   ctx.font = '18px monospace';
   ctx.textAlign = 'right';
+  ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = '#b2bec3';
 
   // Controls
@@ -351,6 +501,8 @@ function drawInstructions() {
   y += lineHeight;
   ctx.fillStyle = '#b2bec3';
   ctx.fillText('\u2190 \u2192  Move around square', x, y);
+  y += lineHeight;
+  ctx.fillText('ESC  Pause game', x, y);
   y += lineHeight * 1.5;
 
   // Goal
@@ -438,6 +590,7 @@ function updatePlayer(deltaTime) {
 }
 
 function updateGame(deltaTime) {
+  if (currentScreen !== 'playing') return;
   if (gameState.gameOver || gameState.levelComplete || gameState.gameWon) return;
 
   const timerDuration = getTimerForLevel(gameState.level);
@@ -493,33 +646,70 @@ function restartGame() {
   initRain();
 }
 
+function startGame() {
+  restartGame();
+  currentScreen = 'playing';
+  updateButtons();
+}
+
+function goToMenu() {
+  currentScreen = 'menu';
+  updateButtons();
+}
+
 // ============= INPUT =============
 window.addEventListener('keydown', (e) => {
-  if (['ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+  if (['ArrowLeft', 'ArrowRight', 'Space', 'Escape'].includes(e.code)) {
     e.preventDefault();
   }
 
-  if (e.code === 'Space') {
-    if (gameState.gameOver || gameState.gameWon) {
-      restartGame();
+  // ESC key handling
+  if (e.code === 'Escape') {
+    if (currentScreen === 'playing') {
+      currentScreen = 'paused';
+      updateButtons();
       return;
-    }
-    if (gameState.levelComplete) {
-      nextLevel();
+    } else if (currentScreen === 'paused') {
+      currentScreen = 'playing';
+      updateButtons();
+      return;
+    } else if (currentScreen === 'v001') {
+      goToMenu();
       return;
     }
   }
 
-  if (gameState.gameOver || gameState.levelComplete || gameState.gameWon) return;
+  // Menu screens - no keyboard controls needed (use mouse)
+  if (currentScreen === 'menu' || currentScreen === 'v001' || currentScreen === 'paused') {
+    return;
+  }
 
-  if (e.code === 'ArrowLeft') {
-    gameState.playerMoving = -1;
-  } else if (e.code === 'ArrowRight') {
-    gameState.playerMoving = 1;
+  // Playing state
+  if (currentScreen === 'playing') {
+    if (e.code === 'Space') {
+      if (gameState.gameOver || gameState.gameWon) {
+        restartGame();
+        return;
+      }
+      if (gameState.levelComplete) {
+        nextLevel();
+        return;
+      }
+    }
+
+    if (gameState.gameOver || gameState.levelComplete || gameState.gameWon) return;
+
+    if (e.code === 'ArrowLeft') {
+      gameState.playerMoving = -1;
+    } else if (e.code === 'ArrowRight') {
+      gameState.playerMoving = 1;
+    }
   }
 });
 
 window.addEventListener('keyup', (e) => {
+  if (currentScreen !== 'playing') return;
+
   if (e.code === 'ArrowLeft' && gameState.playerMoving === -1) {
     gameState.playerMoving = 0;
   } else if (e.code === 'ArrowRight' && gameState.playerMoving === 1) {
@@ -527,17 +717,77 @@ window.addEventListener('keyup', (e) => {
   }
 });
 
+// Mouse handling
+canvas.addEventListener('mousemove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+
+  for (const btn of buttons) {
+    btn.hovered = pointInButton(x, y, btn);
+  }
+
+  // Update cursor
+  const anyHovered = buttons.some(b => b.hovered);
+  canvas.style.cursor = anyHovered ? 'pointer' : 'default';
+});
+
+canvas.addEventListener('click', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+
+  for (const btn of buttons) {
+    if (pointInButton(x, y, btn)) {
+      handleButtonClick(btn.id);
+      break;
+    }
+  }
+});
+
+function handleButtonClick(id) {
+  switch (id) {
+    case 'start':
+    case 'v002':
+      startGame();
+      break;
+    case 'v001':
+      currentScreen = 'v001';
+      updateButtons();
+      break;
+    case 'back':
+    case 'menu':
+      goToMenu();
+      break;
+    case 'resume':
+      currentScreen = 'playing';
+      updateButtons();
+      break;
+  }
+}
+
 // ============= RENDER =============
 function render() {
   // Clear
   ctx.fillStyle = '#1a1a2e';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Draw in order
-  drawRain();
-  drawSquare();
-  drawPlayer();
-  drawUI();
+  if (currentScreen === 'menu') {
+    drawMenu();
+  } else if (currentScreen === 'v001') {
+    drawV001Screen();
+  } else if (currentScreen === 'playing' || currentScreen === 'paused') {
+    // Draw game
+    drawRain();
+    drawSquare();
+    drawPlayer();
+    drawGameUI();
+
+    // Draw pause overlay on top
+    if (currentScreen === 'paused') {
+      drawPauseOverlay();
+    }
+  }
 }
 
 // ============= GAME LOOP =============
@@ -547,6 +797,7 @@ function gameLoop(currentTime) {
   const deltaTime = Math.min((currentTime - lastTime) / 1000, 0.1);
   lastTime = currentTime;
 
+  updateButtons();
   updateGame(deltaTime);
   render();
 
@@ -555,4 +806,5 @@ function gameLoop(currentTime) {
 
 // ============= START =============
 initRain();
+updateButtons();
 requestAnimationFrame(gameLoop);
