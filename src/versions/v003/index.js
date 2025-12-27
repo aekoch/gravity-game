@@ -1,4 +1,4 @@
-// Gravity Game 2D - v0.0.2
+// Gravity Game 2D - v0.0.3
 
 // ============= CONSTANTS =============
 const BASE_TIMER_DURATION = 4;
@@ -7,6 +7,18 @@ const RAIN_COUNT = 25;
 const RAIN_SPEED = 120;
 const WIN_SCORE = 6;
 const SAFE_SIDES = [0, 1, 2, 3];
+const STARTING_LIVES = 3;
+const RAIN_CATCH_POINTS = 10; // Points per raindrop caught
+
+// Spike & Jump constants
+const SPIKE_BASE_COUNT = 2;
+const SPIKE_WIDTH = 0.08; // Width as fraction of side length
+const SPIKE_MIN_SPACING = 0.15; // Minimum space between spikes (player width)
+const PLAYER_SPAWN_POS = 0.5; // Player starts at position 0.5 on side 0
+const SPIKE_SPAWN_BUFFER = 0.12; // How far from spawn point spikes must be
+const JUMP_DURATION = 0.3; // Jump duration
+const JUMP_HEIGHT = 1.5; // Max height multiplier for player radius
+const HOVER_DURATION = 0.15; // Brief hover if up held after jump
 
 // ============= MODULE STATE =============
 let canvas, ctx;
@@ -19,10 +31,20 @@ let lastTime = 0;
 let isPaused = false;
 
 let gameState = null;
-let playerExpression = 'normal'; // 'normal', 'annoyed', 'panic'
+let playerExpression = 'normal'; // 'normal', 'annoyed', 'panic', 'happy'
 let annoyedTimer = 0;
+let happyTimer = 0;
 let sweatLevel = 0; // 0-3 sweat drops
 let sweatDecayTimer = 0;
+let rainPoints = 0; // Points from catching rain
+
+// Jump state
+let isJumping = false;
+let jumpTimer = 0;
+let holdingUp = false;
+let isHovering = false;
+let hoverTimer = 0;
+let landingCooldown = 0; // Prevents spammy jumps
 
 // ============= INIT / CLEANUP =============
 export function init(onExit) {
@@ -46,7 +68,7 @@ export function init(onExit) {
 
   // Input handlers
   keydownHandler = (e) => {
-    if (['ArrowLeft', 'ArrowRight', 'Space', 'Escape'].includes(e.code)) {
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space', 'Escape'].includes(e.code)) {
       e.preventDefault();
     }
 
@@ -68,7 +90,15 @@ export function init(onExit) {
     }
 
     if (e.code === 'Space') {
-      if (gameState.gameOver || gameState.gameWon) {
+      if (gameState.gameOver) {
+        if (gameState.lives > 0) {
+          restartLevel();
+        } else {
+          resetGame();
+        }
+        return;
+      }
+      if (gameState.gameWon) {
         resetGame();
         return;
       }
@@ -84,6 +114,13 @@ export function init(onExit) {
       gameState.playerMoving = -1;
     } else if (e.code === 'ArrowRight') {
       gameState.playerMoving = 1;
+    } else if (e.code === 'ArrowUp') {
+      holdingUp = true;
+      // Single jump - only if grounded and not in cooldown
+      if (!isJumping && !isHovering && landingCooldown <= 0) {
+        isJumping = true;
+        jumpTimer = JUMP_DURATION;
+      }
     }
   };
 
@@ -92,6 +129,8 @@ export function init(onExit) {
       gameState.playerMoving = 0;
     } else if (e.code === 'ArrowRight' && gameState.playerMoving === 1) {
       gameState.playerMoving = 0;
+    } else if (e.code === 'ArrowUp') {
+      holdingUp = false;
     }
   };
 
@@ -136,20 +175,32 @@ function resetGame() {
   gameState = {
     level: 1,
     score: 0,
+    lives: STARTING_LIVES,
     gameOver: false,
     gameWon: false,
     levelComplete: false,
+    spikeHit: false,
     timer: BASE_TIMER_DURATION,
     rainDirection: 0,
     playerPosition: 0.5,
     playerMoving: 0,
-    rainDrops: []
+    rainDrops: [],
+    spikes: []
   };
   playerExpression = 'normal';
   annoyedTimer = 0;
+  happyTimer = 0;
   sweatLevel = 0;
   sweatDecayTimer = 0;
+  rainPoints = 0;
+  isJumping = false;
+  jumpTimer = 0;
+  holdingUp = false;
+  isHovering = false;
+  hoverTimer = 0;
+  landingCooldown = 0;
   initRain();
+  initSpikes();
 }
 
 function nextLevel() {
@@ -160,7 +211,50 @@ function nextLevel() {
   gameState.rainDirection = 0;
   gameState.playerPosition = 0.5;
   gameState.playerMoving = 0;
+  isJumping = false;
+  jumpTimer = 0;
+  holdingUp = false;
+  isHovering = false;
+  hoverTimer = 0;
+  landingCooldown = 0;
   initRain();
+  initSpikes();
+}
+
+function restartLevel() {
+  // Keep lives but restart current level
+  gameState.score = 0;
+  gameState.gameOver = false;
+  gameState.spikeHit = false;
+  gameState.timer = getTimerForLevel(gameState.level);
+  gameState.rainDirection = 0;
+  gameState.playerPosition = 0.5;
+  gameState.playerMoving = 0;
+  playerExpression = 'normal';
+  annoyedTimer = 0;
+  happyTimer = 0;
+  sweatLevel = 0;
+  sweatDecayTimer = 0;
+  isJumping = false;
+  jumpTimer = 0;
+  holdingUp = false;
+  isHovering = false;
+  hoverTimer = 0;
+  landingCooldown = 0;
+  initRain();
+  initSpikes();
+}
+
+function handlePlayerDeath(fromSpike = false) {
+  gameState.lives--;
+  gameState.spikeHit = fromSpike;
+
+  if (gameState.lives <= 0) {
+    gameState.gameOver = true;
+  } else {
+    // Restart level after a brief delay (handled in input)
+    gameState.gameOver = true; // Temporarily true to pause game
+  }
 }
 
 // ============= LEVEL SYSTEM =============
@@ -286,6 +380,133 @@ function drawRain() {
   }
 }
 
+// ============= SPIKE SYSTEM =============
+function initSpikes() {
+  gameState.spikes = [];
+  // More spikes at higher levels: 2 base + 1 per 2 levels, max 6
+  const spikeCount = Math.min(6, SPIKE_BASE_COUNT + Math.floor((gameState.level - 1) / 2));
+
+  for (let i = 0; i < spikeCount; i++) {
+    let spike;
+    let attempts = 0;
+    do {
+      spike = {
+        side: Math.floor(Math.random() * 4),
+        position: 0.15 + Math.random() * 0.7 // Avoid corners (0.15 to 0.85)
+      };
+      attempts++;
+    } while ((isSpikeOverlapping(spike) || isSpikeNearSpawn(spike)) && attempts < 50);
+
+    if (attempts < 50) {
+      gameState.spikes.push(spike);
+    }
+  }
+}
+
+function isSpikeOverlapping(newSpike) {
+  for (let spike of gameState.spikes) {
+    if (spike.side === newSpike.side) {
+      // Must have at least one player width of space between spikes
+      if (Math.abs(spike.position - newSpike.position) < SPIKE_MIN_SPACING) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isSpikeNearSpawn(spike) {
+  // Player spawns at side 0, position 0.5
+  if (spike.side === 0) {
+    if (Math.abs(spike.position - PLAYER_SPAWN_POS) < SPIKE_SPAWN_BUFFER) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function drawSpikes() {
+  const bounds = getSquareBounds();
+  const spikeHeight = bounds.size * 0.06;
+  const spikeWidth = bounds.size * SPIKE_WIDTH;
+
+  ctx.fillStyle = '#e74c3c'; // Red spikes
+  ctx.strokeStyle = '#c0392b';
+  ctx.lineWidth = 2;
+
+  for (let spike of gameState.spikes) {
+    const pos = spike.position;
+    let x, y, angle;
+
+    switch (spike.side) {
+      case 0: // Top
+        x = bounds.x + pos * bounds.size;
+        y = bounds.y;
+        angle = 0; // Point up (outward)
+        break;
+      case 1: // Right
+        x = bounds.x + bounds.size;
+        y = bounds.y + pos * bounds.size;
+        angle = Math.PI / 2; // Point right (outward)
+        break;
+      case 2: // Bottom
+        x = bounds.x + bounds.size - pos * bounds.size;
+        y = bounds.y + bounds.size;
+        angle = Math.PI; // Point down (outward)
+        break;
+      case 3: // Left
+        x = bounds.x;
+        y = bounds.y + bounds.size - pos * bounds.size;
+        angle = -Math.PI / 2; // Point left (outward)
+        break;
+    }
+
+    // Draw triangle spike
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    ctx.beginPath();
+    ctx.moveTo(0, -spikeHeight);
+    ctx.lineTo(-spikeWidth / 2, 0);
+    ctx.lineTo(spikeWidth / 2, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+  }
+}
+
+function getSpikePositionOnPerimeter(spike) {
+  // Convert spike side + position to perimeter position (0-4 range like player)
+  return spike.side + spike.position;
+}
+
+function checkSpikeCollision() {
+  if (gameState.spikes.length === 0) return false;
+
+  const playerPos = gameState.playerPosition;
+  const collisionThreshold = SPIKE_WIDTH * 0.7; // How close before collision
+
+  for (let spike of gameState.spikes) {
+    const spikePos = getSpikePositionOnPerimeter(spike);
+
+    // Check if on same side
+    const playerSide = Math.floor(playerPos);
+    if (playerSide !== spike.side) continue;
+
+    // Check position overlap
+    const playerPosOnSide = playerPos - playerSide;
+    const distance = Math.abs(playerPosOnSide - spike.position);
+
+    if (distance < collisionThreshold) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // ============= SQUARE & PLAYER =============
 function getSquareBounds() {
   const size = Math.min(canvas.width, canvas.height) * 0.4;
@@ -317,6 +538,28 @@ function getPlayerScreenPosition() {
   }
 
   return { x, y };
+}
+
+function getJumpHeight() {
+  const playerRadius = Math.min(canvas.width, canvas.height) * 0.03;
+
+  // Hovering at peak
+  if (isHovering) {
+    return playerRadius * JUMP_HEIGHT;
+  }
+
+  // Jumping
+  if (isJumping && jumpTimer > 0) {
+    const progress = 1 - (jumpTimer / JUMP_DURATION);
+    const arc = Math.sin(progress * Math.PI); // 0 -> 1 -> 0
+    return arc * playerRadius * JUMP_HEIGHT;
+  }
+
+  return 0;
+}
+
+function isPlayerAirborne() {
+  return (isJumping && jumpTimer > 0) || isHovering;
 }
 
 function drawSquare() {
@@ -356,8 +599,31 @@ function drawSquare() {
 }
 
 function drawPlayer() {
-  const pos = getPlayerScreenPosition();
+  const basePos = getPlayerScreenPosition();
   const radius = Math.min(canvas.width, canvas.height) * 0.03;
+  const jumpHeight = getJumpHeight();
+
+  // Calculate jump offset direction (away from center of square)
+  const bounds = getSquareBounds();
+  const centerX = bounds.x + bounds.size / 2;
+  const centerY = bounds.y + bounds.size / 2;
+  const dx = basePos.x - centerX; // Reversed: away from center
+  const dy = basePos.y - centerY;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+
+  // Apply jump offset (outward)
+  const pos = {
+    x: basePos.x + (dx / dist) * jumpHeight,
+    y: basePos.y + (dy / dist) * jumpHeight
+  };
+
+  // Shadow when jumping
+  if (jumpHeight > 0) {
+    ctx.beginPath();
+    ctx.ellipse(basePos.x, basePos.y, radius * 0.8, radius * 0.3, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+    ctx.fill();
+  }
 
   // Body
   ctx.beginPath();
@@ -431,8 +697,72 @@ function drawPlayer() {
     ctx.beginPath();
     ctx.arc(pos.x, pos.y + radius * 0.25, radius * 0.12, 0, Math.PI * 2);
     ctx.stroke();
-
+  } else if (playerExpression === 'happy') {
+    // >w< super happy from catching rain
+    // Left eye (curved upward arc)
+    ctx.beginPath();
+    ctx.arc(pos.x - eyeOffset, eyeY + eyeSize * 0.3, eyeSize * 1.2, Math.PI * 1.2, Math.PI * 1.8);
+    ctx.stroke();
+    // Right eye
+    ctx.beginPath();
+    ctx.arc(pos.x + eyeOffset, eyeY + eyeSize * 0.3, eyeSize * 1.2, Math.PI * 1.2, Math.PI * 1.8);
+    ctx.stroke();
+    // Big smile
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y + radius * 0.1, radius * 0.3, 0.2, Math.PI - 0.2);
+    ctx.stroke();
   }
+
+  // Draw basket on head (faces directly away from edge/ground)
+  const basketWidth = radius * 1.4; // Covers more than half the player
+  const basketHeight = radius * 0.7;
+
+  // Calculate angle perpendicular to current edge (facing outward)
+  const playerSide = Math.floor(gameState.playerPosition);
+  const sideAngles = {
+    0: -Math.PI / 2,  // Top edge: basket points up
+    1: 0,             // Right edge: basket points right
+    2: Math.PI / 2,   // Bottom edge: basket points down
+    3: Math.PI        // Left edge: basket points left
+  };
+  const basketAngle = sideAngles[playerSide];
+
+  // Position basket at edge of player, facing outward
+  const basketDist = radius * 0.85;
+  const basketX = pos.x + Math.cos(basketAngle) * basketDist;
+  const basketY = pos.y + Math.sin(basketAngle) * basketDist;
+
+  ctx.save();
+  ctx.translate(basketX, basketY);
+  ctx.rotate(basketAngle + Math.PI / 2); // Rotate so opening faces outward
+
+  // Basket body (trapezoid shape)
+  ctx.fillStyle = '#d4a574'; // Wicker brown
+  ctx.strokeStyle = '#8b6914';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-basketWidth / 2, basketHeight / 2);
+  ctx.lineTo(-basketWidth / 3, -basketHeight / 2);
+  ctx.lineTo(basketWidth / 3, -basketHeight / 2);
+  ctx.lineTo(basketWidth / 2, basketHeight / 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Basket weave lines
+  ctx.strokeStyle = '#8b6914';
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 3; i++) {
+    const y = basketHeight / 2 - basketHeight * (i / 3);
+    const widthRatio = 1 - (i / 6);
+    const w = (basketWidth / 2) * widthRatio;
+    ctx.beginPath();
+    ctx.moveTo(-w, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+
+  ctx.restore();
 
   // Draw sweat drops based on sweatLevel (separate from expression)
   if (sweatLevel > 0) {
@@ -476,7 +806,7 @@ function checkWinLoss() {
     }
     return true;
   } else {
-    gameState.gameOver = true;
+    handlePlayerDeath(false);
     return false;
   }
 }
@@ -501,6 +831,44 @@ function updatePlayer(deltaTime) {
     if (gameState.playerPosition < 0) gameState.playerPosition += 4;
     if (gameState.playerPosition >= 4) gameState.playerPosition -= 4;
   }
+
+  // Update landing cooldown
+  if (landingCooldown > 0) {
+    landingCooldown -= deltaTime;
+  }
+
+  // Update jump timer
+  if (isJumping && jumpTimer > 0) {
+    jumpTimer -= deltaTime;
+    if (jumpTimer <= 0) {
+      isJumping = false;
+      jumpTimer = 0;
+      // Transition to hover if still holding up
+      if (holdingUp) {
+        isHovering = true;
+        hoverTimer = HOVER_DURATION;
+      } else {
+        // Landed without hover - set cooldown
+        landingCooldown = 0.08;
+      }
+    }
+  }
+
+  // Update hover timer
+  if (isHovering) {
+    hoverTimer -= deltaTime;
+    if (hoverTimer <= 0 || !holdingUp) {
+      isHovering = false;
+      hoverTimer = 0;
+      // Set landing cooldown after hover ends
+      landingCooldown = 0.08;
+    }
+  }
+
+  // Check spike collision (only when not airborne)
+  if (!isPlayerAirborne() && checkSpikeCollision()) {
+    handlePlayerDeath(true);
+  }
 }
 
 function checkRainCollision() {
@@ -519,10 +887,65 @@ function checkRainCollision() {
   return false;
 }
 
+function checkBasketCatch() {
+  const basePos = getPlayerScreenPosition();
+  const radius = Math.min(canvas.width, canvas.height) * 0.03;
+  const jumpHeight = getJumpHeight();
+
+  // Get player position with jump offset
+  const bounds = getSquareBounds();
+  const centerX = bounds.x + bounds.size / 2;
+  const centerY = bounds.y + bounds.size / 2;
+  const dx = basePos.x - centerX;
+  const dy = basePos.y - centerY;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+
+  const pos = {
+    x: basePos.x + (dx / dist) * jumpHeight,
+    y: basePos.y + (dy / dist) * jumpHeight
+  };
+
+  // Calculate basket position (same as in drawPlayer)
+  const playerSide = Math.floor(gameState.playerPosition);
+  const sideAngles = {
+    0: -Math.PI / 2,  // Top edge: basket points up
+    1: 0,             // Right edge: basket points right
+    2: Math.PI / 2,   // Bottom edge: basket points down
+    3: Math.PI        // Left edge: basket points left
+  };
+  const basketAngle = sideAngles[playerSide];
+  const basketDist = radius * 0.85;
+  const basketX = pos.x + Math.cos(basketAngle) * basketDist;
+  const basketY = pos.y + Math.sin(basketAngle) * basketDist;
+
+  const catchRadius = radius * 0.7; // Larger catch area for bigger basket
+  let caught = 0;
+
+  for (let i = gameState.rainDrops.length - 1; i >= 0; i--) {
+    const drop = gameState.rainDrops[i];
+    const dropDx = drop.x - basketX;
+    const dropDy = drop.y - basketY;
+    const dropDist = Math.sqrt(dropDx * dropDx + dropDy * dropDy);
+
+    if (dropDist < catchRadius) {
+      // Caught! Remove drop and respawn
+      const newDrop = createRainDrop();
+      drop.x = newDrop.x;
+      drop.y = newDrop.y;
+      caught++;
+    }
+  }
+
+  return caught;
+}
+
 function updatePlayerExpression(deltaTime) {
-  // Decrease annoyed timer
+  // Decrease timers
   if (annoyedTimer > 0) {
     annoyedTimer -= deltaTime;
+  }
+  if (happyTimer > 0) {
+    happyTimer -= deltaTime;
   }
 
   // Check for panic condition: timer < 1.0s AND on wrong side
@@ -536,6 +959,8 @@ function updatePlayerExpression(deltaTime) {
     const panicIntensity = Math.max(0, 1 - (gameState.timer / 1.0));
     sweatLevel = Math.ceil(panicIntensity * 3);
     sweatDecayTimer = 0; // Reset decay timer while panicking
+  } else if (happyTimer > 0) {
+    playerExpression = 'happy';
   } else if (annoyedTimer > 0) {
     playerExpression = 'annoyed';
   } else {
@@ -551,11 +976,21 @@ function updatePlayerExpression(deltaTime) {
     }
   }
 
-  // Check rain collision
+  // Check rain collision (annoys player)
   const config = getLevelConfig(gameState.level);
   if (config.showRain && checkRainCollision()) {
     playerExpression = 'annoyed';
     annoyedTimer = 0.3; // Stay annoyed for 0.3 seconds
+  }
+
+  // Check basket catch (makes player happy)
+  if (config.showRain) {
+    const caught = checkBasketCatch();
+    if (caught > 0) {
+      rainPoints += caught * RAIN_CATCH_POINTS;
+      happyTimer = 0.5; // Stay happy for 0.5 seconds
+      playerExpression = 'happy';
+    }
   }
 }
 
@@ -596,11 +1031,25 @@ function drawUI() {
   ctx.fillText(`Level: ${gameState.level}`, 20, 40);
   ctx.fillText(`Score: ${gameState.score}/${WIN_SCORE}`, 20, 70);
 
+  // Lives display
+  ctx.fillStyle = '#e74c3c';
+  let livesText = '';
+  for (let i = 0; i < gameState.lives; i++) {
+    livesText += '\u2665 '; // Heart symbol
+  }
+  ctx.fillText(livesText.trim() || 'No lives', 20, 100);
+
+  // Rain points
+  if (rainPoints > 0) {
+    ctx.fillStyle = '#74b9ff';
+    ctx.fillText(`Rain: +${rainPoints}`, 20, 130);
+  }
+
   // Timer bar
   const timerWidth = 200;
   const timerHeight = 20;
   const timerX = 20;
-  const timerY = 90;
+  const timerY = 145;
   const progress = gameState.timer / timerDuration;
 
   ctx.fillStyle = '#636e72';
@@ -617,7 +1066,7 @@ function drawUI() {
     const arrows = { 0: '\u2193', 1: '\u2190', 2: '\u2191', 3: '\u2192' };
     ctx.font = '24px monospace';
     ctx.fillStyle = '#6ec6ff';
-    ctx.fillText(`Rain: ${arrows[gameState.rainDirection]}`, 20, 145);
+    ctx.fillText(`Direction: ${arrows[gameState.rainDirection]}`, 20, 195);
   }
 
   drawInstructions();
@@ -638,6 +1087,8 @@ function drawInstructions() {
   y += lineHeight;
   ctx.fillStyle = '#b2bec3';
   ctx.fillText('\u2190 \u2192  Move around square', x, y);
+  y += lineHeight;
+  ctx.fillText('\u2191  Jump over spikes', x, y);
   y += lineHeight;
   ctx.fillText('ESC  Pause / Menu', x, y);
   y += lineHeight * 1.5;
@@ -713,18 +1164,48 @@ function drawOverlays() {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    ctx.fillStyle = '#e74c3c';
-    ctx.font = '48px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('GAME OVER', cx, cy - 40);
+    if (gameState.lives > 0) {
+      // Still have lives - can retry
+      ctx.fillStyle = '#f39c12';
+      ctx.font = '48px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('OOPS!', cx, cy - 40);
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '24px monospace';
-    ctx.fillText(`Reached Level ${gameState.level}`, cx, cy + 10);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '24px monospace';
+      if (gameState.spikeHit) {
+        ctx.fillText('Hit a spike!', cx, cy + 10);
+      } else {
+        ctx.fillText('Wrong side!', cx, cy + 10);
+      }
 
-    ctx.font = '18px monospace';
-    ctx.fillStyle = '#b2bec3';
-    ctx.fillText('Press SPACE to restart', cx, cy + 50);
+      ctx.fillStyle = '#e74c3c';
+      ctx.font = '20px monospace';
+      ctx.fillText(`${gameState.lives} ${gameState.lives === 1 ? 'life' : 'lives'} remaining`, cx, cy + 45);
+
+      ctx.font = '18px monospace';
+      ctx.fillStyle = '#b2bec3';
+      ctx.fillText('Press SPACE to try again', cx, cy + 80);
+    } else {
+      // No lives left - game over
+      ctx.fillStyle = '#e74c3c';
+      ctx.font = '48px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('GAME OVER', cx, cy - 40);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '24px monospace';
+      ctx.fillText(`Reached Level ${gameState.level}`, cx, cy + 10);
+
+      if (rainPoints > 0) {
+        ctx.fillStyle = '#74b9ff';
+        ctx.fillText(`Rain bonus: +${rainPoints}`, cx, cy + 45);
+      }
+
+      ctx.font = '18px monospace';
+      ctx.fillStyle = '#b2bec3';
+      ctx.fillText('Press SPACE to restart', cx, cy + 80);
+    }
   }
 }
 
@@ -735,6 +1216,7 @@ function render() {
 
   drawRain();
   drawSquare();
+  drawSpikes();
   drawPlayer();
   drawUI();
 }
