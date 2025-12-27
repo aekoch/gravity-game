@@ -29,6 +29,9 @@ let keyupHandler = null;
 let resizeHandler = null;
 let lastTime = 0;
 let isPaused = false;
+let isDebugMenuOpen = false;
+let teardropStyle = 0; // Current teardrop shape option
+let teardropSize = 1.0; // Size multiplier (0.5 to 2.0)
 
 let gameState = null;
 let playerExpression = 'normal'; // 'normal', 'annoyed', 'panic', 'happy'
@@ -45,6 +48,229 @@ let holdingUp = false;
 let isHovering = false;
 let hoverTimer = 0;
 let landingCooldown = 0; // Prevents spammy jumps
+
+// ============= SOUND SYSTEM =============
+let audioCtx = null;
+
+// Global mute setting (persisted in localStorage)
+let isMuted = localStorage.getItem('gravityGameMuted') === 'true';
+
+function setMuted(muted) {
+  isMuted = muted;
+  localStorage.setItem('gravityGameMuted', muted ? 'true' : 'false');
+}
+
+function toggleMute() {
+  setMuted(!isMuted);
+}
+
+function initAudio() {
+  if (isMuted) return false;
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if (audioCtx.state === 'suspended') {
+    audioCtx.resume();
+  }
+  return true;
+}
+
+function playChaChing() {
+  if (!initAudio()) return;
+  const now = audioCtx.currentTime;
+
+  // Two quick high-pitched tones
+  [0, 0.08].forEach((delay, i) => {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    osc.frequency.value = i === 0 ? 1200 : 1600;
+    osc.type = 'sine';
+
+    gain.gain.setValueAtTime(0.3, now + delay);
+    gain.gain.exponentialDecayTo?.(0.01, now + delay + 0.1) ||
+      gain.gain.exponentialRampToValueAtTime(0.01, now + delay + 0.1);
+
+    osc.start(now + delay);
+    osc.stop(now + delay + 0.1);
+  });
+}
+
+function playSplat() {
+  if (!initAudio()) return;
+  const now = audioCtx.currentTime;
+
+  // White noise burst through low-pass filter
+  const bufferSize = audioCtx.sampleRate * 0.15;
+  const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) {
+    data[i] = Math.random() * 2 - 1;
+  }
+
+  const noise = audioCtx.createBufferSource();
+  noise.buffer = buffer;
+
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = 800;
+
+  const gain = audioCtx.createGain();
+  gain.gain.setValueAtTime(0.5, now);
+  gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+
+  noise.connect(filter);
+  filter.connect(gain);
+  gain.connect(audioCtx.destination);
+
+  noise.start(now);
+  noise.stop(now + 0.15);
+}
+
+function playWompWomp() {
+  if (!initAudio()) return;
+  const now = audioCtx.currentTime;
+
+  // Three descending tones (sad trombone)
+  const frequencies = [200, 150, 100];
+  const durations = [0.25, 0.25, 0.4];
+
+  let time = now;
+  frequencies.forEach((freq, i) => {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    osc.frequency.value = freq;
+    osc.type = 'square';
+
+    gain.gain.setValueAtTime(0.2, time);
+    gain.gain.exponentialRampToValueAtTime(0.01, time + durations[i] - 0.02);
+
+    osc.start(time);
+    osc.stop(time + durations[i]);
+    time += durations[i];
+  });
+}
+
+function playTickTick(intensity = 0.5) {
+  if (!initAudio()) return;
+  const now = audioCtx.currentTime;
+
+  // Rapid clicks - faster with higher intensity
+  const tickCount = 3;
+  const tickInterval = 0.08 - intensity * 0.04; // 0.08s to 0.04s
+
+  for (let i = 0; i < tickCount; i++) {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    osc.frequency.value = 800;
+    osc.type = 'square';
+
+    const t = now + i * tickInterval;
+    gain.gain.setValueAtTime(0.15, t);
+    gain.gain.exponentialRampToValueAtTime(0.01, t + 0.02);
+
+    osc.start(t);
+    osc.stop(t + 0.02);
+  }
+}
+
+function playVictory() {
+  if (!initAudio()) return;
+  const now = audioCtx.currentTime;
+
+  // Ascending major arpeggio: C-E-G-C (duh da da duuuh)
+  const frequencies = [262, 330, 392, 523]; // C4, E4, G4, C5
+  const durations = [0.15, 0.15, 0.15, 0.5];
+
+  let time = now;
+  frequencies.forEach((freq, i) => {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    osc.frequency.value = freq;
+    osc.type = 'square';
+
+    gain.gain.setValueAtTime(0.12, time);
+    if (i === 3) {
+      // Sustain final note
+      gain.gain.setValueAtTime(0.12, time + 0.3);
+      gain.gain.exponentialRampToValueAtTime(0.01, time + durations[i]);
+    } else {
+      gain.gain.exponentialRampToValueAtTime(0.01, time + durations[i] - 0.02);
+    }
+
+    osc.start(time);
+    osc.stop(time + durations[i]);
+    time += durations[i];
+  });
+}
+
+function playBoing() {
+  if (!initAudio()) return;
+  const now = audioCtx.currentTime;
+
+  // Mario-style spring boing - quick pitch bend up
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(200, now);
+  osc.frequency.exponentialRampToValueAtTime(600, now + 0.1);
+  osc.frequency.exponentialRampToValueAtTime(400, now + 0.15);
+
+  gain.gain.setValueAtTime(0.3, now);
+  gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+
+  osc.start(now);
+  osc.stop(now + 0.15);
+}
+
+// Panic tick state
+let lastPanicTickTime = 0;
+
+// Gravity warning tick-tock state
+let lastTickTockTime = 0;
+
+function playTickTock() {
+  if (!initAudio()) return;
+  const now = audioCtx.currentTime;
+
+  // Tick-tock-tick pattern: high-low-high
+  const tones = [
+    { freq: 600, delay: 0 },      // tick
+    { freq: 400, delay: 0.12 },   // tock
+    { freq: 600, delay: 0.24 }    // tick
+  ];
+
+  tones.forEach(({ freq, delay }) => {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    osc.frequency.value = freq;
+    osc.type = 'sine';
+
+    const t = now + delay;
+    gain.gain.setValueAtTime(0.15, t);
+    gain.gain.exponentialRampToValueAtTime(0.01, t + 0.08);
+
+    osc.start(t);
+    osc.stop(t + 0.08);
+  });
+}
 
 // ============= INIT / CLEANUP =============
 export function init(onExit) {
@@ -68,12 +294,22 @@ export function init(onExit) {
 
   // Input handlers
   keydownHandler = (e) => {
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space', 'Escape'].includes(e.code)) {
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space', 'Escape', 'Backquote'].includes(e.code)) {
       e.preventDefault();
     }
 
+    // Backtick toggles debug menu
+    if (e.code === 'Backquote') {
+      isDebugMenuOpen = !isDebugMenuOpen;
+      isPaused = isDebugMenuOpen; // Debug menu pauses the game
+      return;
+    }
+
     if (e.code === 'Escape') {
-      if (isPaused) {
+      if (isDebugMenuOpen) {
+        isDebugMenuOpen = false;
+        isPaused = false;
+      } else if (isPaused) {
         isPaused = false;
       } else if (!gameState.gameOver && !gameState.levelComplete) {
         isPaused = true;
@@ -81,10 +317,36 @@ export function init(onExit) {
       return;
     }
 
+    // Debug menu controls
+    if (isDebugMenuOpen) {
+      // Teardrop style selection (1-5)
+      if (e.code === 'Digit1') teardropStyle = 0;
+      if (e.code === 'Digit2') teardropStyle = 1;
+      if (e.code === 'Digit3') teardropStyle = 2;
+      if (e.code === 'Digit4') teardropStyle = 3;
+      if (e.code === 'Digit5') teardropStyle = 4;
+      // Size adjustment (- and =)
+      if (e.code === 'Minus') teardropSize = Math.max(0.3, teardropSize - 0.1);
+      if (e.code === 'Equal') teardropSize = Math.min(2.5, teardropSize + 0.1);
+      // Sound testing (Q-U row)
+      if (e.code === 'KeyQ') playChaChing();
+      if (e.code === 'KeyW') playSplat();
+      if (e.code === 'KeyE') playWompWomp();
+      if (e.code === 'KeyR') playTickTick(0.5);
+      if (e.code === 'KeyT') playVictory();
+      if (e.code === 'KeyY') playBoing();
+      if (e.code === 'KeyU') playTickTock();
+      return;
+    }
+
     if (isPaused) {
       if (e.code === 'KeyM') {
         cleanup();
         if (onExitCallback) onExitCallback();
+      }
+      // Mute toggle
+      if (e.code === 'KeyS') {
+        toggleMute();
       }
       return;
     }
@@ -120,6 +382,7 @@ export function init(onExit) {
       if (!isJumping && !isHovering && landingCooldown <= 0) {
         isJumping = true;
         jumpTimer = JUMP_DURATION;
+        playBoing();
       }
     }
   };
@@ -199,6 +462,8 @@ function resetGame() {
   isHovering = false;
   hoverTimer = 0;
   landingCooldown = 0;
+  lastTickTockTime = 0;
+  lastPanicTickTime = 0;
   initRain();
   initSpikes();
 }
@@ -217,6 +482,8 @@ function nextLevel() {
   isHovering = false;
   hoverTimer = 0;
   landingCooldown = 0;
+  lastTickTockTime = 0;
+  lastPanicTickTime = 0;
   initRain();
   initSpikes();
 }
@@ -241,6 +508,8 @@ function restartLevel() {
   isHovering = false;
   hoverTimer = 0;
   landingCooldown = 0;
+  lastTickTockTime = 0;
+  lastPanicTickTime = 0;
   initRain();
   initSpikes();
 }
@@ -248,6 +517,15 @@ function restartLevel() {
 function handlePlayerDeath(fromSpike = false) {
   gameState.lives--;
   gameState.spikeHit = fromSpike;
+
+  if (fromSpike) {
+    // Splat immediately, then womp womp after delay
+    playSplat();
+    setTimeout(() => playWompWomp(), 200);
+  } else {
+    // Just womp womp for wrong side
+    playWompWomp();
+  }
 
   if (gameState.lives <= 0) {
     gameState.gameOver = true;
@@ -325,10 +603,53 @@ function updateRain(deltaTime) {
   }
 }
 
-function drawRaindrop(x, y, dir) {
+function drawTeardropShape(size, style) {
+  // Draw just the teardrop body shape based on style
+  const w = size * 0.5;
+  const h = size * 0.65;
+
+  ctx.beginPath();
+  switch (style) {
+    case 0: // Classic teardrop - rounded bottom, pointed top
+      ctx.moveTo(0, -h);
+      ctx.bezierCurveTo(w * 0.3, -h * 0.6, w, -h * 0.1, w, h * 0.3);
+      ctx.bezierCurveTo(w, h * 0.7, w * 0.5, h, 0, h);
+      ctx.bezierCurveTo(-w * 0.5, h, -w, h * 0.7, -w, h * 0.3);
+      ctx.bezierCurveTo(-w, -h * 0.1, -w * 0.3, -h * 0.6, 0, -h);
+      break;
+    case 1: // Rounder, cuter drop
+      ctx.moveTo(0, -h * 0.9);
+      ctx.bezierCurveTo(w * 0.5, -h * 0.5, w * 1.1, h * 0.1, w * 0.9, h * 0.5);
+      ctx.bezierCurveTo(w * 0.7, h * 0.9, w * 0.3, h, 0, h);
+      ctx.bezierCurveTo(-w * 0.3, h, -w * 0.7, h * 0.9, -w * 0.9, h * 0.5);
+      ctx.bezierCurveTo(-w * 1.1, h * 0.1, -w * 0.5, -h * 0.5, 0, -h * 0.9);
+      break;
+    case 2: // Chubby water drop
+      ctx.moveTo(0, -h * 0.8);
+      ctx.bezierCurveTo(w * 0.4, -h * 0.6, w * 1.2, h * 0.0, w * 1.0, h * 0.4);
+      ctx.quadraticCurveTo(w * 0.8, h * 1.05, 0, h);
+      ctx.quadraticCurveTo(-w * 0.8, h * 1.05, -w * 1.0, h * 0.4);
+      ctx.bezierCurveTo(-w * 1.2, h * 0.0, -w * 0.4, -h * 0.6, 0, -h * 0.8);
+      break;
+    case 3: // Cartoon raindrop (bulbous)
+      const r = size * 0.45;
+      ctx.arc(0, h * 0.2, r, 0.4, Math.PI - 0.4); // Bottom circle
+      ctx.lineTo(0, -h * 0.85); // Point
+      ctx.closePath();
+      break;
+    case 4: // Emoji-style water drop
+      ctx.moveTo(0, -h * 0.85);
+      ctx.bezierCurveTo(w * 1.3, h * 0.2, w * 0.9, h * 0.95, 0, h);
+      ctx.bezierCurveTo(-w * 0.9, h * 0.95, -w * 1.3, h * 0.2, 0, -h * 0.85);
+      break;
+  }
+}
+
+function drawRaindrop(x, y, dir, sizeOverride) {
   // Size is 1/5 of player radius
   const playerRadius = Math.min(canvas.width, canvas.height) * 0.03;
-  const size = playerRadius / 5 * 6; // Scale factor
+  const baseSize = playerRadius / 5 * 6; // Scale factor
+  const size = sizeOverride || (baseSize * teardropSize);
   const eyeSize = size * 0.1;
   const eyeOffset = size * 0.12;
 
@@ -343,8 +664,7 @@ function drawRaindrop(x, y, dir) {
   ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = '#333333';
   ctx.lineWidth = size * 0.08;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, size * 0.4, size * 0.6, 0, 0, Math.PI * 2);
+  drawTeardropShape(size, teardropStyle);
   ctx.fill();
   ctx.stroke();
 
@@ -352,18 +672,18 @@ function drawRaindrop(x, y, dir) {
   ctx.fillStyle = '#333333';
   // Left eye
   ctx.beginPath();
-  ctx.arc(-eyeOffset, -size * 0.1, eyeSize, 0, Math.PI * 2);
+  ctx.arc(-eyeOffset, size * 0.1, eyeSize, 0, Math.PI * 2);
   ctx.fill();
   // Right eye
   ctx.beginPath();
-  ctx.arc(eyeOffset, -size * 0.1, eyeSize, 0, Math.PI * 2);
+  ctx.arc(eyeOffset, size * 0.1, eyeSize, 0, Math.PI * 2);
   ctx.fill();
 
   // Smile
   ctx.strokeStyle = '#333333';
   ctx.lineWidth = size * 0.08;
   ctx.beginPath();
-  ctx.arc(0, size * 0.1, size * 0.15, 0.3, Math.PI - 0.3);
+  ctx.arc(0, size * 0.3, size * 0.15, 0.3, Math.PI - 0.3);
   ctx.stroke();
 
   ctx.restore();
@@ -803,6 +1123,7 @@ function checkWinLoss() {
     gameState.score++;
     if (gameState.score >= WIN_SCORE) {
       gameState.levelComplete = true;
+      playVictory();
     }
     return true;
   } else {
@@ -959,6 +1280,14 @@ function updatePlayerExpression(deltaTime) {
     const panicIntensity = Math.max(0, 1 - (gameState.timer / 1.0));
     sweatLevel = Math.ceil(panicIntensity * 3);
     sweatDecayTimer = 0; // Reset decay timer while panicking
+
+    // Play tick tick sound periodically during panic (every 0.4s, faster as timer drops)
+    const tickInterval = 0.4 - panicIntensity * 0.2; // 0.4s to 0.2s
+    const now = performance.now() / 1000;
+    if (now - lastPanicTickTime >= tickInterval) {
+      playTickTick(panicIntensity);
+      lastPanicTickTime = now;
+    }
   } else if (happyTimer > 0) {
     playerExpression = 'happy';
   } else if (annoyedTimer > 0) {
@@ -976,6 +1305,16 @@ function updatePlayerExpression(deltaTime) {
     }
   }
 
+  // Tick-tock warning for gravity change (last 0.75s, panic takes precedence)
+  if (gameState.timer < 0.75 && playerExpression !== 'panic') {
+    const now = performance.now() / 1000;
+    // Play once per round (when entering the 0.75s window)
+    if (now - lastTickTockTime >= 0.5) {
+      playTickTock();
+      lastTickTockTime = now;
+    }
+  }
+
   // Check rain collision (annoys player)
   const config = getLevelConfig(gameState.level);
   if (config.showRain && checkRainCollision()) {
@@ -990,6 +1329,7 @@ function updatePlayerExpression(deltaTime) {
       rainPoints += caught * RAIN_CATCH_POINTS;
       happyTimer = 0.5; // Stay happy for 0.5 seconds
       playerExpression = 'happy';
+      playChaChing();
     }
   }
 }
@@ -1131,6 +1471,67 @@ function drawOverlays() {
   const cx = canvas.width / 2;
   const cy = canvas.height / 2;
 
+  // Debug menu (separate from pause)
+  if (isDebugMenuOpen) {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = '#f39c12';
+    ctx.font = '36px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('DEBUG MENU', cx, 50);
+
+    ctx.fillStyle = '#b2bec3';
+    ctx.font = '14px monospace';
+    ctx.fillText('Press ` or ESC to close', cx, 75);
+
+    // Teardrop preview - draw big raindrop (scaled by current size setting)
+    const previewSize = 80 * teardropSize;
+    drawRaindrop(cx, cy - 30, 0, previewSize);
+
+    // Style names
+    const styleNames = [
+      '1: Classic',
+      '2: Rounder',
+      '3: Chubby',
+      '4: Cartoon',
+      '5: Emoji'
+    ];
+
+    ctx.font = '18px monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('RAINDROP STYLE', cx, cy + 80);
+
+    ctx.font = '16px monospace';
+    for (let i = 0; i < styleNames.length; i++) {
+      ctx.fillStyle = teardropStyle === i ? '#00b894' : '#636e72';
+      const xPos = cx + (i - 2) * 100;
+      ctx.fillText(styleNames[i], xPos, cy + 105);
+    }
+
+    // Size control
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '18px monospace';
+    ctx.fillText('SIZE', cx, cy + 145);
+    ctx.fillStyle = '#00b894';
+    ctx.font = '16px monospace';
+    ctx.fillText(`${teardropSize.toFixed(1)}x`, cx, cy + 170);
+    ctx.fillStyle = '#b2bec3';
+    ctx.font = '14px monospace';
+    ctx.fillText('Press - / + to adjust', cx, cy + 190);
+
+    // Sound testing
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '18px monospace';
+    ctx.fillText('SOUND TEST', cx, cy + 230);
+    ctx.fillStyle = '#b2bec3';
+    ctx.font = '14px monospace';
+    ctx.fillText('Q: Cha-ching  W: Splat  E: Womp  R: Tick tick', cx, cy + 255);
+    ctx.fillText('T: Victory  Y: Boing  U: Tick-tock', cx, cy + 275);
+
+    return; // Don't draw other overlays when debug is open
+  }
+
   if (isPaused) {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -1142,8 +1543,12 @@ function drawOverlays() {
 
     ctx.fillStyle = '#b2bec3';
     ctx.font = '18px monospace';
-    ctx.fillText('Press ESC to resume', cx, cy + 10);
-    ctx.fillText('Press M for main menu', cx, cy + 40);
+    ctx.fillText('Press ESC to resume', cx, cy);
+    ctx.fillText('Press M for main menu', cx, cy + 30);
+
+    // Mute toggle
+    ctx.fillStyle = isMuted ? '#e74c3c' : '#00b894';
+    ctx.fillText(`Press S to ${isMuted ? 'unmute' : 'mute'} sound`, cx, cy + 70);
   }
 
   if (gameState.levelComplete) {
